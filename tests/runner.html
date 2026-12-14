@@ -16,10 +16,6 @@
 <div id="frames"></div>
 <script src="tests/harness.js"></script>
 <script src="tests/tests-app.js"></script>
-<script type="module">
-// Unit tests of the notification logic use the real module; they register before the run starts.
-import './tests/tests-notify.js';
-if (document.readyState === 'complete') runAll(); else window.addEventListener('load', () => runAll());
-</script>
+<script>if (document.readyState === 'complete') runAll(); else window.addEventListener('load', () => runAll());</script>
 </body>
 </html>

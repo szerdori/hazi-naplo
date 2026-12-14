@@ -195,18 +195,6 @@ test('ToDo: átrendezés húzással és billentyűvel', async () => {
   eq(app.$$('[data-sort-id] .grow > div:first-child').map(e => e.textContent), ['D', 'A', 'C', 'B'], 'billentyű után');
 });
 
-test('ToDo: emlékeztető csak határidővel állítható', async () => {
-  const app = await openApp({ tab: 'majd', setup: (w, db) => db.set('todos/x', { title: 'Ajándék', order: 0, effort: '1o', deadline: '', createdAt: 1 }) });
-  await app.click('[data-act=todo-edit][data-id=x]');
-  ok(app.$('#todo-remind-x').disabled, 'határidő nélkül tiltva');
-  await app.change('todo-deadline-x', app.db.key(app.db.at(3)));
-  ok(!app.$('#todo-remind-x').disabled, 'határidővel engedélyezett');
-  await app.change('todo-remind-x', '1');
-  eq(app.store['todos/x'].remind, '1');
-  await app.click('[data-act=cancel-edit]');
-  has(app.$$('[data-sort-id]').find(r => r.innerText.includes('Ajándék')).innerText, 'emlékeztető 1 nappal előtte');
-});
-
 test('ToDo: kipipálás, visszaállítás, törlés visszavonással', async () => {
   const app = await openApp({ tab: 'majd', setup: (w, db) => db.set('todos/x', { title: 'Fogorvos', order: 0, effort: '15p', deadline: '', createdAt: 1 }) });
   await app.click('[data-act=todo-done][data-id=x]');
@@ -376,25 +364,4 @@ test('Beállítások: játszóhely címke és új hely az ötletek közül', asy
   const det = app.$$('details summary').find(s => s.textContent === 'Új helyek ötletnek').parentElement; det.open = true;
   await app.click(det.querySelector('[data-act=add-idea]'));
   ok(app.store['config/main'].places.some(p => p.name === 'Feneketlen-tó játszótér'), 'új hely felvéve');
-});
-
-test('Beállítások: értesítések be- és kikapcsolása', async () => {
-  const app = await openApp({ tab: 'szabaly', setup: w => { w.FIREBASE_VAPID_KEY = ''; } });
-  has(app.section('Értesítések').innerText, 'még nincsenek beállítva');
-  const app2 = await openApp({ tab: 'szabaly', setup: w => {
-    w.FIREBASE_VAPID_KEY = 'teszt';
-    let perm = 'default';
-    Object.defineProperty(w.Notification, 'permission', { get: () => perm, configurable: true });
-    w.Notification.requestPermission = async () => (perm = 'granted');
-    w.HaziPush = { supported: async () => true, token: async () => 'tok', remove: async () => {}, test: async () => {} };
-  } });
-  await app2.click('[data-act=push-on]'); await wait(300);
-  const key = Object.keys(app2.store).find(k => k.startsWith('push/'));
-  ok(key, 'a telefon regisztrálva');
-  eq([app2.store[key].morning, app2.store[key].morningTime, app2.store[key].time], [true, '07:30', '20:00'], 'alapbeállítások');
-  await app2.change('push-morning-time', '06:30');
-  await app2.click('[data-act=push-toggle][data-key=summary]');
-  eq([app2.store[key].morningTime, app2.store[key].summary], ['06:30', false]);
-  await app2.click('[data-act=push-off]');
-  ok(!app2.store[key], 'kikapcsolva');
 });

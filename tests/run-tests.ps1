@@ -24,7 +24,7 @@ $types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; char
 # Az app a tesztekhez: a Firebase helyett a memóriabeli adatbázist kapja.
 $appHtml = [IO.File]::ReadAllText((Join-Path $root 'index.html'), [Text.Encoding]::UTF8)
 $appHtml = $appHtml.Replace('<script src="firebase-config.js"></script>', '<script src="tests/mock-db.js"></script><script src="firebase-config.js"></script>')
-$configStub = "self.FIREBASE_CONFIG = null; self.FIREBASE_VAPID_KEY = '';"
+$configStub = "self.FIREBASE_CONFIG = null;"
 
 $edgeProfile = Join-Path $env:TEMP 'momassistant-tesztek-edge'
 $url = "http://localhost:$port/" + $(if ($Csak) { '?only=' + [Uri]::EscapeDataString($Csak) } else { '' })

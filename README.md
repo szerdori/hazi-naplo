@@ -42,27 +42,6 @@ Nyisd meg a címet a telefonon, lépj be Google-fiókkal, majd:
 - **Android (Chrome):** menü → *Hozzáadás a kezdőképernyőhöz*
 - **iPhone (Safari):** Megosztás → *Főképernyőhöz adás*
 
-## Értesítések (Android)
-- **Reggel** (alapból 7:30, 6:00–9:30 között állítható): a mára esedékes teendők. Ha nincs semmi esedékes, nem jön értesítés.
-- **Este** (alapból 20:00, 17:00–22:00 között állítható): napi összefoglaló egy kis vállveregetéssel, illetve szól, ha aznap még nem rögzítettél semmit, vagy ha maradt esedékes teendő. Ha már megvan a reális napod, az esedékes teendőket nem sorolja.
-- Mindkettő és az esti részek külön kapcsolhatók: **Beállítások → Értesítések**.
-
-Hogyan működik: a telefon a Firebase Cloud Messagingen keresztül kapja az értesítést (`firebase-messaging-sw.js`). A küldést a GitHub Actions végzi: a `.github/workflows/esti-ertesites.yml` reggel és este 20 percenként lefuttatja a `scripts/notify.mjs` programot, ami megnézi, kinek kell szólni.
-
-Egyszeri beállítás:
-1. **Web Push kulcs:** Firebase konzol → fogaskerék → **Project settings → Cloud Messaging** → lent **Web configuration → Web Push certificates → Generate key pair**. A megjelenő kulcs nyilvános; ez kerül a `firebase-config.js` `FIREBASE_VAPID_KEY` sorába.
-2. **Kiszolgálói kulcs (titkos):** Firebase konzol → **Project settings → Service accounts → Generate new private key → Generate key**. Letöltődik egy `.json` fájl.
-   - GitHub: a tárolóban **Settings → Secrets and variables → Actions → New repository secret**
-   - Name: `FIREBASE_SERVICE_ACCOUNT`, Secret: a letöltött fájl teljes tartalma (Jegyzettömbbel megnyitva, mindent kijelölve)
-   - Utána töröld a letöltött fájlt a gépről. Ezt a kulcsot ne küldd el senkinek, chatbe se.
-3. **Telefonon:** nyisd meg az appot (lehetőleg a kezdőképernyőről), **Beállítások → Értesítések → Bekapcsolás ezen a telefonon**, és engedélyezd az értesítéseket. A **Próbaértesítés** gombbal ellenőrizheted, hogy megjelenik-e.
-4. **Ellenőrzés:** a GitHub-tárolóban az **Actions** fülön látszanak a futások. Kézzel is indítható: **Esti értesítés → Run workflow**.
-
-Tudnivalók:
-- A futások naplója nyilvános, ezért a program csak darabszámokat ír ki, nevet, e-mailt vagy teendőt soha.
-- A GitHub az ütemezett futásokat néha 5–20 percet késve indítja, ezért az értesítés a beállított időpont után kicsivel érkezhet.
-- Ha a tárolóban 60 napig nem történik változás, a GitHub szünetelteti az ütemezést. Ezt a `.github/workflows/eletjel.yml` előzi meg: havonta egyszer újra bekapcsolja az ütemezést. Ha mégis leállna, az Actions fülön egy gombbal újra bekapcsolható.
-
 ## Helyi mentés
 Hetente egyszer az egész adatbázis JSON-fájlokba mentődik a gépre (`%USERPROFILE%\.momassistant\mentesek\`). Csak az utolsó 2 mentés marad meg. A mentés családi adatokat tartalmaz, ezért soha nem kerül a tárolóba.
 
@@ -75,7 +54,7 @@ Hetente egyszer az egész adatbázis JSON-fájlokba mentődik a gépre (`%USERPR
 **Beállítások → Adatok → Adatok másolása (JSON)**: az összes adat kimásolható. Visszatöltés: **Beállítások → Adatok → Importálás**, majd illeszd be a szöveget, és nyomd meg a **Betöltés** gombot. Ez más formátum, mint a heti helyi mentés.
 
 ## Regressziós tesztek
-A `tests` mappában van egy tesztkészlet, ami végigpróbálja az app funkcióit: Ma fül, statisztika, bevásárlás, ToDo, javaslatok, családi ápolás, játszótér, beállítások és az értesítések logikája. A tesztek egy láthatatlan Edge böngészőben futnak, egy memóriabeli, kitalált adatbázison (`tests/mock-db.js`), így a valódi adatokhoz és a Firebase-hez nem nyúlnak.
+A `tests` mappában van egy tesztkészlet, ami végigpróbálja az app funkcióit: Ma fül, statisztika, bevásárlás, ToDo, javaslatok, családi ápolás, játszótér és beállítások. A tesztek egy láthatatlan Edge böngészőben futnak, egy memóriabeli, kitalált adatbázison (`tests/mock-db.js`), így a valódi adatokhoz és a Firebase-hez nem nyúlnak.
 
 Futtatás a projektmappában:
 ```
@@ -87,7 +66,7 @@ Futtatás a projektmappában:
 
 A `feltoltes.ps1` feltöltés előtt automatikusan lefuttatja őket, és ha valamelyik hibás, nem tölt fel.
 
-**Új teszt felvétele:** a `tests/tests-app.js` megfelelő csoportjának végére (az értesítések logikájához a `tests/tests-notify.js`-be):
+**Új teszt felvétele:** a `tests/tests-app.js` megfelelő csoportjának végére:
 ```js
 test('Csoport: mit ellenőriz', async () => {
   const app = await openApp({ tab: 'bolt' });             // friss app, alap adatokkal, bejelentkezve

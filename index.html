@@ -201,9 +201,6 @@ svg.chart .bar.now { opacity: 1; }
 svg.chart g:hover .bar { opacity: .85; }
 svg.chart .ref { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 4; opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .meter div { transition: none; } }
-.push-block { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
-.push-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.push-head select { min-height: 38px; padding: 6px 10px; }
 .x.grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .x.grip:hover { color: var(--accent); background: transparent; }
 .dragging { position: relative; z-index: 2; background: var(--accent-soft) !important; box-shadow: 0 6px 18px rgba(0, 0, 0, .18); }
@@ -270,7 +267,7 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const S = {
   tab: lsGet('tab') || 'ma',
   chores: [], logs: {}, items: [], config: { noShopDays: [], stores: [] },
-  loaded: { chores: false, logs: false, items: false, config: false, todos: false }, todos: [], push: [], suggestions: [], pushSupported: null, todoDraft: null, todoTime: 'any', editTodo: null,
+  loaded: { chores: false, logs: false, items: false, config: false, todos: false }, todos: [], suggestions: [], todoDraft: null, todoTime: 'any', editTodo: null,
   db: null, dbMissing: false, flash: null, confirmDel: null, copyText: null, copyTitle: '', famOpen: new Set(),
 };
 
@@ -308,9 +305,7 @@ function connect(db) {
   on(db.collection('logs').where('date', '>=', since).onSnapshot(s => { const o = {}; s.docs.forEach(d => o[d.id] = d.data()); S.logs = o; S.loaded.logs = true; render(); }, fail));
   on(db.collection('items').onSnapshot(s => { S.items = s.docs.map(d => ({ id: d.id, ...d.data() })); S.loaded.items = true; render(); }, fail));
   on(db.collection('todos').onSnapshot(s => { S.todos = s.docs.map(d => ({ id: d.id, ...d.data() })); S.loaded.todos = true; render(); }, fail));
-  on(db.collection('push').onSnapshot(s => { S.push = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, () => {}));
   on(db.collection('suggestions').where('status', '==', 'new').onSnapshot(s => { S.suggestions = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, () => {}));
-  if (window.HaziPush && S.pushSupported == null) window.HaziPush.supported().then(v => { S.pushSupported = v; render(); });
   on(db.doc('config/main').onSnapshot(s => { S.config = Object.assign({ noShopDays: [], stores: [] }, s.exists ? s.data() : {}); S.loaded.config = true; render(); }, fail));
 }
 function viewAuth() {
@@ -784,7 +779,6 @@ function viewSzabaly() {
   const no = S.config.noShopDays || [];
   const stores = S.config.stores || [];
   let h = dbBanner();
-  h += notifySection();
   const theme = lsGet('theme') || 'auto';
   h += '<section><h2>Megjelenés</h2><div class="card"><div class="chips">' +
     [['auto', 'Automatikus'], ['dark', 'Sötét'], ['color', 'Világos, színes']].map(([v, l]) =>
@@ -1127,15 +1121,11 @@ function todoToggles(prefix, t) {
   return '<div class="chips">' + chip('urgent', t.urgent, 'Sürgős') + chip('impact', t.impact, 'Nagy haszna van') + '</div>' +
     '<div class="chips">' + EFFORTS.map(([k, l]) => chip('effort', t.effort === k, l, k)).join('') + '</div>';
 }
-// Reminder = how many days before the deadline the morning notification mentions the todo ('' = none).
-const REMINDERS = [['', 'Nincs emlékeztető'], ['0', 'A határidő napján reggel'], ['1', '1 nappal előtte'], ['2', '2 nappal előtte'], ['7', '1 héttel előtte']];
-const remindText = r => r === '0' ? 'emlékeztető a napján' : r === '7' ? 'emlékeztető 1 héttel előtte' : r ? 'emlékeztető ' + r + ' nappal előtte' : '';
 function todoMeta(td) {
   const bits = [];
   if (td.urgent) bits.push('sürgős'); if (td.impact) bits.push('nagy haszon');
   bits.push((EFFORTS.find(x => x[0] === td.effort) || EFFORTS[1])[1]);
   if (td.deadline) bits.push(deadlineText(td.deadline));
-  if (td.deadline && td.remind) bits.push(remindText(td.remind));
   return bits.join(' · ');
 }
 // The user's own order: todos with an `order` first (ascending), the rest after them by priority score.
@@ -1148,9 +1138,6 @@ function todoRow(td, canMove) {
   if (S.editTodo === td.id) {
     return '<div class="rule-row">' + renameForm('todo', td.id, td.title) + todoToggles('et-', td) +
       '<label class="field">Határidő<input type="date" id="todo-deadline-' + esc(td.id) + '" data-change="todo-deadline" data-id="' + esc(td.id) + '" value="' + esc(td.deadline || '') + '"></label>' +
-      '<label class="field">Emlékeztető értesítésben' + (td.deadline ? '' : ' (előbb adj meg határidőt)') +
-        '<select id="todo-remind-' + esc(td.id) + '" data-change="todo-remind" data-id="' + esc(td.id) + '"' + (td.deadline ? '' : ' disabled') + '>' +
-        REMINDERS.map(([v, l]) => '<option value="' + v + '"' + ((td.remind || '') === v ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></label>' +
       '<div class="inline"><button class="btn ghost sm" data-act="todo-del" data-id="' + esc(td.id) + '">Törlés</button><button class="btn ghost sm" data-act="cancel-edit">Bezárás</button></div></div>';
   }
   const late = td.deadline && diffDays(new Date(td.deadline + 'T00:00').getTime(), Date.now()) <= 3;
@@ -1211,54 +1198,6 @@ function setHead(title, sub) {
   document.getElementById('page-sub').textContent = sub;
 }
 
-// ---------- evening notifications ----------
-// This phone registers itself under push/<deviceId>. A scheduled job (scripts/notify.mjs) reads these,
-// plus status/<user>, which the app keeps up to date with what is due and the user's realistic day.
-function deviceId() { let id = lsGet('pushDevice'); if (!id) { id = 'd' + rid(); lsSet('pushDevice', id); } return id; }
-const myPush = () => (S.push || []).find(p => p.id === deviceId());
-const MORNING_TIMES = ['06:00', '06:30', '07:00', '07:30', '08:00', '08:30', '09:00', '09:30'];
-const PUSH_TIMES = ['17:00', '17:30', '18:00', '18:30', '19:00', '19:30', '20:00', '20:30', '21:00', '21:30', '22:00'];
-function notifySection() {
-  const mine = myPush();
-  let body;
-  if (!self.FIREBASE_VAPID_KEY) body = '<div class="hint">Az értesítések még nincsenek beállítva (README, „Esti értesítés”).</div>';
-  else if (S.pushSupported === false) body = '<div class="hint">Ez a böngésző nem tud értesítést fogadni. Androidon, Chrome-ból vagy a kezdőképernyőre kitett appból működik.</div>';
-  else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') body = '<div class="hint">Az értesítések le vannak tiltva ennél az appnál. Chrome-ban: ⋮ → Beállítások → Webhelybeállítások → Értesítések, ott engedélyezd, majd nyisd meg újra az appot.</div>';
-  else if (!mine) body = '<div class="hint">Reggel a mára esedékes teendőkkel, este egy napi összefoglalóval és azzal, ami még esedékes. Ha nincs mit mondani, nem jön értesítés.</div>' +
-    '<button class="btn" data-act="push-on" style="justify-self:start"' + (S.pushBusy ? ' disabled' : '') + '>' + (S.pushBusy ? 'Bekapcsolás…' : 'Bekapcsolás ezen a telefonon') + '</button>';
-  else {
-    const chip = (key, label) => '<button class="pick' + (mine[key] !== false ? ' on' : '') + '" aria-pressed="' + (mine[key] !== false) + '" data-act="push-toggle" data-key="' + key + '">' + label + '</button>';
-    const timeSel = (id, field, list, def) => '<select id="' + id + '" data-change="push-time" data-field="' + field + '" aria-label="Időpont">' +
-      list.map(t => '<option' + (t === (mine[field] || def) ? ' selected' : '') + '>' + t + '</option>').join('') + '</select>';
-    body = '<div>Ezen a telefonon <b>be van kapcsolva</b>.</div>' +
-      '<div class="push-block"><div class="push-head">' + chip('morning', 'Reggel') + timeSel('push-morning-time', 'morningTime', MORNING_TIMES, '07:30') + '</div>' +
-      '<div class="small">A mára esedékes teendők. Ha nincs semmi esedékes, nem jön értesítés.</div></div>' +
-      '<div class="push-block"><div class="push-head">' + chip('evening', 'Este') + timeSel('push-time', 'time', PUSH_TIMES, '20:00') + '</div>' +
-      (mine.evening !== false ? '<div class="chips">' + chip('summary', 'Napi összefoglaló') + chip('nothing', 'Ha ma még semmit nem rögzítettem') + chip('due', 'Ha maradt esedékes teendő') + '</div>' : '') + '</div>' +
-      '<div class="inline"><button class="btn ghost sm" data-act="push-test">Próbaértesítés</button><button class="btn ghost sm" data-act="push-off">Kikapcsolás</button></div>';
-  }
-  return '<section><h2>Értesítések</h2><div class="card">' + body + '</div></section>';
-}
-function savePush(doc) {
-  const id = deviceId();
-  S.push = [...(S.push || []).filter(p => p.id !== id), { id, ...doc }];
-  persist('push/' + id, () => doc);
-}
-let statusTimer;
-function scheduleStatus() {
-  if (!S.db || !S.auth.email || !(S.push || []).some(p => p.email === S.auth.email)) return;
-  clearTimeout(statusTimer);
-  statusTimer = setTimeout(() => {
-    const entries = allEntries();
-    const tasks = [...sortedChores(), ...famTasks()].map(c => ({ c, due: choreInfo(c, entries).due }))
-      .filter(x => x.due != null).map(x => ({ label: taskLabel(x.c), due: dayKey(x.due) }));
-    const body = { email: S.auth.email, tasks, cap: capacity(workEvents().filter(e => isMine(e.by))).cap || 0 };
-    const json = JSON.stringify(body);
-    if (json === S.lastStatusJson) return;
-    S.lastStatusJson = json;
-    persist('status/' + slug(S.auth.email), () => ({ ...body, updatedAt: Date.now() }));
-  }, 2000);
-}
 // ---------- drag to reorder ----------
 let drag = null;
 document.addEventListener('pointerdown', e => {
@@ -1320,7 +1259,6 @@ function render() {
   for (const id in keep) { if (id === 'rename-input' && S.focusRename) continue; const el = document.getElementById(id); if (el && el.tagName === 'INPUT' && el.type !== 'date' && el.type !== 'time') el.value = keep[id]; }
   if (act) { const el = document.getElementById(act); if (el) el.focus(); }
   const ca = document.getElementById('copy-area'); if (ca && !act) ca.select();
-  scheduleStatus();
   if (S.focusRename) { const ri = document.getElementById('rename-input'); if (ri) { ri.focus(); ri.select(); } S.focusRename = false; }
 }
 
@@ -1384,29 +1322,6 @@ document.addEventListener('click', e => {
     saveConfig({ family: { ...prev, [key]: list } });
     toast(gone.name + ' eltávolítva. A korábbi bejegyzések megmaradnak.', () => saveConfig({ family: prev }));
   }
-  if (a === 'push-on') {
-    S.pushBusy = true; render();
-    (async () => {
-      try {
-        const perm = await Notification.requestPermission();
-        if (perm !== 'granted') { toast('Engedély nélkül nem tudok értesítést küldeni.'); return; }
-        const token = await window.HaziPush.token();
-        if (!token) throw new Error('no token');
-        savePush({ token, email: S.auth.email || '', morning: true, morningTime: '07:30', evening: true, time: '20:00', summary: true, nothing: true, due: true, createdAt: Date.now(), lastSent: '', lastSentMorning: '' });
-        S.lastStatusJson = null;
-        toast('Bekapcsolva. Reggel 7:30-kor és este 20:00-kor szólok, ha van mit.');
-      } catch { toast('Nem sikerült bekapcsolni. Próbáld újra kicsit később.'); }
-      finally { S.pushBusy = false; render(); }
-    })();
-    return;
-  }
-  if (a === 'push-off') {
-    const id = deviceId();
-    S.push = (S.push || []).filter(p => p.id !== id); persist('push/' + id, () => null);
-    window.HaziPush?.remove(); toast('Kikapcsolva ezen a telefonon.');
-  }
-  if (a === 'push-toggle') { const m = myPush(); if (m) { const { id: _, ...doc } = m; savePush({ ...doc, [el.dataset.key]: m[el.dataset.key] === false }); } }
-  if (a === 'push-test') { window.HaziPush?.test('MomAssistant', 'Így fognak kinézni az esti értesítések.').catch(() => toast('A próbaértesítés nem sikerült.')); return; }
   if (a === 'trip-bike') S.trip = { ...S.trip, bike: !S.trip.bike };
   if (a === 'dt-urgent' || a === 'dt-impact') { const k = a.slice(3); S.todoDraft = { ...S.todoDraft, [k]: !S.todoDraft[k] }; }
   if (a === 'dt-effort') S.todoDraft = { ...S.todoDraft, effort: el.dataset.val };
@@ -1488,9 +1403,7 @@ document.addEventListener('change', e => {
   const el = e.target.closest('[data-change]'); if (!el) return;
   if (el.dataset.change === 'trip-start') { S.trip = { ...S.trip, start: +el.value }; render(); return; }
   if (el.dataset.change === 'draft-deadline') { S.todoDraft = { ...S.todoDraft, deadline: el.value }; return; }
-  if (el.dataset.change === 'todo-remind') { const td = S.todos.find(x => x.id === el.dataset.id); if (td) saveTodo({ ...td, remind: el.value }); render(); return; }
   if (el.dataset.change === 'todo-deadline') { const td = S.todos.find(x => x.id === el.dataset.id); if (td) saveTodo({ ...td, deadline: el.value || '' }); render(); return; }
-  if (el.dataset.change === 'push-time') { const m = myPush(); if (m) { const { id: _, ...doc } = m; savePush({ ...doc, [el.dataset.field || 'time']: el.value }); } render(); return; }
   if (el.dataset.change === 'trip-dur') { S.trip = { ...S.trip, dur: +el.value }; render(); return; }
   if (el.dataset.change === 'person-birth') {
     const fam = family();
@@ -1596,6 +1509,8 @@ document.addEventListener('toggle', e => {
 }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 
+// Notifications were removed; drop the old messaging service worker from phones that still have it.
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
 render();
 })();
 </script>
@@ -1640,25 +1555,6 @@ if (!cfg || !cfg.apiKey) {
       }
     },
     signOut: () => A.signOut(auth),
-  };
-  // Push notifications (Android Chrome): the service worker shows them; a scheduled GitHub job sends them.
-  const swReg = () => navigator.serviceWorker.register('firebase-messaging-sw.js', { scope: './' });
-  window.HaziPush = {
-    async supported() {
-      try {
-        if (!('serviceWorker' in navigator) || !('Notification' in window)) return false;
-        const M = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-messaging.js`);
-        return await M.isSupported();
-      } catch { return false; }
-    },
-    async token() {
-      const M = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-messaging.js`);
-      return M.getToken(M.getMessaging(app), { vapidKey: self.FIREBASE_VAPID_KEY, serviceWorkerRegistration: await swReg() });
-    },
-    async remove() {
-      try { const M = await import(`https://www.gstatic.com/firebasejs/${V}/firebase-messaging.js`); await M.deleteToken(M.getMessaging(app)); } catch {}
-    },
-    async test(title, body) { const reg = await swReg(); await navigator.serviceWorker.ready; return reg.showNotification(title, { body, icon: 'icon-192.png' }); },
   };
   A.onAuthStateChanged(auth, u => {
     window.HaziApp.setAuth(u ? { status: 'signedIn', email: u.email, db } : { status: 'signedOut' });
