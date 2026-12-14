@@ -422,11 +422,31 @@ function nextShopDay(from = Date.now()) {
   for (let i = 0; i < 7 && no.includes(new Date(s).getDay()); i++) s = addDays(s, 1);
   return s;
 }
+// Each item keeps its last ITEM_IVS intervals (days) between "decisions", and the prediction is their median:
+// - "megvettük" adds the actual gap since the previous purchase;
+// - "×" on a suggestion adds twice what "megvettük" would add right now (2 × the time since the last purchase),
+//   and the waiting restarts from that moment (it.lastSkip).
+// Until the first decision is stored (it.ivs), the intervals come from the purchase dates themselves.
+// No interval is longer than MAX_ITEM_IV, so an item tapped away often enough comes up about once a year.
+const ITEM_IVS = 9, MAX_ITEM_IV = 365;
+function itemIvs(it) {
+  if (it.ivs && it.ivs.length) return it.ivs;
+  const b = (it.bought || []).map(x => x.t).sort((x, y) => x - y), g = [];
+  for (let i = 1; i < b.length; i++) g.push((b[i] - b[i-1]) / DAY);
+  return g.slice(-ITEM_IVS);
+}
 function itemInfo(it) {
   const b = (it.bought || []).map(x => x.t).sort((x, y) => x - y);
-  if (b.length < 2) return { count: b.length, last: b[b.length - 1] };
-  const iv = medianInterval(b);
-  return { count: b.length, last: b[b.length - 1], iv, next: addDays(b[b.length - 1], Math.max(1, Math.round(iv))) };
+  const last = b[b.length - 1], ivs = b.length ? itemIvs(it) : [];
+  if (!ivs.length) return { count: b.length, last };
+  const iv = median(ivs);
+  return { count: b.length, last, iv, next: addDays(Math.max(last, it.lastSkip || 0), Math.max(1, Math.round(iv))) };
+}
+const addIv = (it, days) => [...itemIvs(it), Math.min(MAX_ITEM_IV, days)].slice(-ITEM_IVS);
+const skipIvs = (it, now) => addIv(it, 2 * (now - itemInfo(it).last) / DAY);
+function boughtIvs(it, now) {
+  const last = itemInfo(it).last;
+  return it.ivs && it.ivs.length && last ? addIv(it, (now - last) / DAY) : undefined;
 }
 
 // ---------- actions ----------
@@ -693,6 +713,15 @@ function predictedItems() {
   return S.items.filter(i => !i.onList && !(i.skipUntil && i.skipUntil >= today))
     .map(i => ({ i, f: itemInfo(i) })).filter(x => x.f.next && x.f.next <= until).sort((a, b) => a.f.next - b.f.next);
 }
+// The shopping list grouped by store, in display order: stores A–Z ("any store" last); within a store,
+// hand-added items newest first, then the predicted ones. "Másolás a páromnak" uses the same order.
+function shopGroups(predicted = predictedItems()) {
+  const groups = {};
+  S.items.filter(i => i.onList).forEach(i => (groups[i.store || ''] ||= []).push({ i, pred: false }));
+  predicted.forEach(({ i, f }) => (groups[i.store || ''] ||= []).push({ i, f, pred: true }));
+  return Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'hu'))
+    .map(g => [g, groups[g].sort((a, b) => a.pred - b.pred || (b.i.addedAt || 0) - (a.i.addedAt || 0))]);
+}
 function viewBolt() {
   const shop = nextShopDay();
   const no = S.config.noShopDays || [];
@@ -722,12 +751,9 @@ function viewBolt() {
   h += '<div class="list">';
   if (!total) h += '<div class="empty">Üres a lista. Írd be fent, vagy válassz a korábban vettek közül.</div>';
   else {
-    const groups = {};
-    onList.forEach(i => (groups[i.store || ''] ||= []).push({ i, pred: false }));
-    predicted.forEach(({ i, f }) => (groups[i.store || ''] ||= []).push({ i, f, pred: true }));
-    Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'hu')).forEach(g => {
+    shopGroups(predicted).forEach(([g, rows]) => {
       h += '<div class="group-label">' + esc(g || 'Bármelyik bolt') + '</div>';
-      h += groups[g].sort((a, b) => a.pred - b.pred || (a.i.addedAt || 0) - (b.i.addedAt || 0)).map(({ i, f, pred }) => isEditing('qty', i.id)
+      h += rows.map(({ i, f, pred }) => isEditing('qty', i.id)
         ? '<div class="row">' + renameForm('qty', i.id, i.qty || '') + '</div>'
         : '<div class="row' + (pred ? ' pred' : '') + '"><button class="check" aria-label="Megvettük: ' + esc(i.name) + '" data-act="bought" data-id="' + esc(i.id) + '"></button>' +
           '<span class="grow">' + esc(i.name) + (i.qty && !pred ? ' <span class="qty">' + esc(i.qty) + '</span>' : '') +
@@ -737,7 +763,7 @@ function viewBolt() {
     });
   }
   h += '</div><div class="hint">A pipa azt jelenti: megvettük. Ebből tanulja meg az app, mit milyen gyakran vesztek. Az × csak leveszi a listáról. ' +
-    (predicted.length ? 'A színes tételeket az app tette fel, mert a következő bevásárlásig valószínűleg elfogynak. Náluk az × csak erre a bevásárlásra veszi le őket.' : '') + '</div></section>';
+    (predicted.length ? 'A színes tételeket az app tette fel, mert a következő bevásárlásig valószínűleg elfogynak. Náluk az × erre a bevásárlásra leveszi őket, és az app ezután ritkábban javasolja.' : '') + '</div></section>';
   if (recent.length) h += '<section><h2>Korábban vettétek</h2><div class="chips">' +
     recent.map(i => '<button class="pick" data-act="relist" data-id="' + esc(i.id) + '">+ ' + esc(i.name) + '</button>').join('') + '</div></section>';
   return h;
@@ -1286,19 +1312,17 @@ document.addEventListener('click', e => {
   if (a === 'bought') {
     const it = S.items.find(x => x.id === id); if (!it) return;
     const prev = it;
-    saveItem({ ...it, onList: false, qty: '', skipUntil: '', bought: [...(it.bought || []), { t: Date.now(), store: it.store || '', by: S.auth.email || '' }].slice(-60) });
+    const now = Date.now(), ivs = boughtIvs(it, now);
+    saveItem({ ...it, onList: false, qty: '', skipUntil: '', ...(ivs ? { ivs } : {}), bought: [...(it.bought || []), { t: now, store: it.store || '', by: S.auth.email || '' }].slice(-60) });
     toast(it.name + ' megvéve.', () => saveItem(prev));
   }
-  if (a === 'pred-skip') { const it = S.items.find(x => x.id === id); if (it) { saveItem({ ...it, skipUntil: dayKey(addDays(nextShopDay(), 1)) }); toast(it.name + ': most nem kell.', () => saveItem(it)); } }
+  if (a === 'pred-skip') { const it = S.items.find(x => x.id === id); if (it) { saveItem({ ...it, skipUntil: dayKey(addDays(nextShopDay(), 1)), ivs: skipIvs(it, Date.now()), lastSkip: Date.now() }); toast(it.name + ': most nem kell. Legközelebb ritkábban javaslom.', () => saveItem(it)); } }
   if (a === 'unlist') { const it = S.items.find(x => x.id === id); if (it) { saveItem({ ...it, onList: false }); toast(it.name + ' levéve a listáról.', () => saveItem(it)); } }
   if (a === 'relist') { const it = S.items.find(x => x.id === id); if (it) saveItem({ ...it, onList: true, addedAt: Date.now() }); }
   if (a === 'copy-list') {
-    const groups = {};
-    S.items.filter(i => i.onList).sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)).forEach(i => (groups[i.store || ''] ||= []).push(i.name + (i.qty ? ' (' + i.qty + ')' : '')));
-    predictedItems().forEach(({ i }) => (groups[i.store || ''] ||= []).push(i.name + ' (ha kell)'));
     const text = 'Bevásárlólista (' + MON[new Date().getMonth()] + ' ' + new Date().getDate() + '.)\n' +
-      Object.keys(groups).sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'hu'))
-        .map(g => '\n' + (g || 'Bármelyik bolt') + ':\n' + groups[g].map(n => '- ' + n).join('\n')).join('\n');
+      shopGroups().map(([g, rows]) => '\n' + (g || 'Bármelyik bolt') + ':\n' +
+        rows.map(({ i, pred }) => '- ' + i.name + (pred ? ' (ha kell)' : i.qty ? ' (' + i.qty + ')' : '')).join('\n')).join('\n');
     copy(text, 'list'); return;
   }
   if (a === 'export') { copy(JSON.stringify({ exportedAt: new Date().toISOString(), chores: S.chores, logs: S.logs, items: S.items, todos: S.todos, config: S.config }, null, 2), 'export'); return; }

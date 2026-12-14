@@ -165,9 +165,38 @@ test('Bevásárlás: mennyiség megadása, módosítása, vásárláskor törlő
 test('Bevásárlás: javasolt tétel levétele erre a bevásárlásra', async () => {
   const app = await openApp({ tab: 'bolt' });
   const row = app.$$('.row.pred').find(r => r.innerText.includes('kenyér'));
+  has(row.innerText, 'kb. 2 naponta', 'döntés előtt a vásárlások mediánja, 2 nap');
   await app.click(row.querySelector('[data-act=pred-skip]'));
   ok(app.store['items/kenyer'].skipUntil, 'meg van jegyezve, meddig ne javasolja');
+  const ivs = app.store['items/kenyer'].ivs, gap = (Date.now() - app.db.at(-2, 17)) / 864e5;
+  eq(ivs.slice(0, 3), [2, 2, 2], 'a korábbi időközök megmaradnak');
+  ok(Math.abs(ivs[3] - 2 * gap) < 0.01, 'a levétel a vásárlás óta eltelt idő kétszeresét teszi hozzá: ' + ivs[3]);
+  ok(app.store['items/kenyer'].lastSkip, 'innen indul az új várakozás');
   ok(!app.$$('.row.pred').some(r => r.innerText.includes('kenyér')), 'eltűnt a listáról');
+});
+
+test('Bevásárlás: a javaslat a tárolt időközök mediánjával számol', async () => {
+  const app = await openApp({ tab: 'bolt', setup: (w, db) => db.set('items/kenyer', { ...db.store['items/kenyer'], ivs: [2, 4, 4] }) });
+  has(app.$$('.row.pred').find(r => r.innerText.includes('kenyér')).innerText, 'kb. 4 naponta', 'a medián 4, nem az átlag (3,3)');
+});
+
+test('Bevásárlás: 9 időköz marad, a legrégebbi kiesik, legfeljebb egy év', async () => {
+  const old = [-406, -404, -402, -400];
+  const a = await openApp({ tab: 'bolt', setup: (w, db) => db.set('items/kenyer', { ...db.store['items/kenyer'],
+    bought: old.map(d => ({ t: db.at(d, 17), store: 'Lidl' })), ivs: [1, 2, 2, 2, 2, 2, 2, 2, 3], lastSkip: db.at(-350) }) });
+  await a.click(a.$$('.row.pred').find(r => r.innerText.includes('kenyér')).querySelector('[data-act=pred-skip]'));
+  eq(a.store['items/kenyer'].ivs, [2, 2, 2, 2, 2, 2, 2, 3, 365], 'az 1 kiesett; 2 × 400 nap helyett legfeljebb egy év');
+  const b = await openApp({ tab: 'bolt', setup: (w, db) => db.set('items/kenyer', { ...db.store['items/kenyer'],
+    bought: old.map(d => ({ t: db.at(d, 17), store: 'Lidl' })), ivs: [300], lastSkip: db.at(-350) }) });
+  await b.click(b.$$('.row.pred').find(r => r.innerText.includes('kenyér')).querySelector('[data-act=pred-skip]'));
+  eq(b.store['items/kenyer'].ivs, [300, 365], 'egy időköz legfeljebb egy év');
+});
+
+test('Bevásárlás: vásárláskor a tényleges szünet kerül a tárolt időközök közé', async () => {
+  const app = await openApp({ tab: 'bolt', setup: (w, db) => db.set('items/kenyer', { ...db.store['items/kenyer'], onList: true, ivs: [10] }) });
+  await app.click('[data-act=bought][data-id=kenyer]');
+  const ivs = app.store['items/kenyer'].ivs;
+  ok(ivs.length === 2 && ivs[0] === 10 && ivs[1] > 1 && ivs[1] < 2.5, 'a kb. 2 napos szünet hozzáadva: ' + JSON.stringify(ivs));
 });
 
 test('Bevásárlás: lista másolása boltonként, mennyiséggel', async () => {
@@ -176,6 +205,24 @@ test('Bevásárlás: lista másolása boltonként, mennyiséggel', async () => {
   await app.click('[data-act=copy-list]'); await wait(150);
   const text = app.$('#copy-area').value;
   has(text, 'Bármelyik bolt:'); has(text, '- joghurt (6 db)'); has(text, 'Lidl:'); has(text, '(ha kell)');
+});
+
+test('Bevásárlás: a kézzel felírt új tétel a lista tetejére kerül', async () => {
+  const app = await openApp({ tab: 'bolt' });
+  await app.input('item-name', 'joghurt'); await app.submit('form[data-form=add-item]');
+  const names = app.$$('.row:not(.pred) .grow').map(e => e.textContent);
+  ok(names.indexOf('joghurt') >= 0 && names.indexOf('joghurt') < names.indexOf('alma'), 'a joghurt az alma előtt: ' + names.join(', '));
+});
+
+test('Bevásárlás: a másolt lista sorrendje ugyanaz, mint az appban', async () => {
+  const app = await openApp({ tab: 'bolt', setup: w => Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('teszt')) }, configurable: true }) });
+  await app.input('item-name', 'joghurt'); await app.submit('form[data-form=add-item]');
+  await app.input('item-name', 'vaj'); await app.submit('form[data-form=add-item]');
+  const shown = app.$$('.row .grow').map(e => e.firstChild.textContent.trim());
+  await app.click('[data-act=copy-list]'); await wait(150);
+  const copied = app.$('#copy-area').value.split('\n').filter(l => l.startsWith('- ')).map(l => l.slice(2).replace(/ \(.*\)$/, ''));
+  eq(copied, shown);
+  eq(copied.filter(n => ['vaj', 'joghurt', 'alma'].includes(n)), ['vaj', 'joghurt', 'alma'], 'a legújabb elöl');
 });
 
 // ---------- ToDo ----------
